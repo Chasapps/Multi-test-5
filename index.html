@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>SpendLite V1</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="catpicker-modal.css">
+</head>
+<body>
+  <header class="app-header">
+    <h1>SpendLite V1</h1>
+    <div class="header-actions"><a class="btn-adv" href="advanced.html" title="Advanced Mode">Advanced →</a></div>
+  </header>
+
+<main>
+  <section class="card">
+    <h2>1) Load Transactions (CSV)</h2>
+    <div class="app-controls">
+      <input type="file" id="csvFile" accept=".csv" onchange="handleCsvFile(event)">
+
+      <div class="filters">
+        <label for="monthFilter">Filter by Month:</label>
+        <select id="monthFilter">
+          <option value="">All months</option>
+        </select>
+        <button id="clearMonthBtn" class="secondary small">Clear</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>2) Category Totals <span id="monthBanner" class="muted"></span></h2>
+    <div class="btn-row app-controls">
+      <button id="exportTotalsBtn" class="secondary">Export totals (.txt)</button>
+    </div>
+
+    <div id="simpleTotalsWrapper">
+      <div id="monthTotals" class="month-totals muted"></div>
+      <div id="categoryTotals"></div>
+      <div id="totalsBar" class="muted" style="margin-top:8px;"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <details id="rulesDetails">
+      <summary><h2 style="display:inline">3) Rules</h2></summary>
+
+      <p>Format: <code>KEYWORD =&gt; CATEGORY</code> (one per line, case-insensitive; first match wins)</p>
+
+      <div class="app-controls">
+        <div class="btn-row">
+          <button id="recalculateBtn">Recalculate</button>
+          <button id="exportRulesBtn" class="secondary">Export rules</button>
+          <button id="importRulesBtn" class="secondary">Import rules</button>
+          <input type="file" id="importRulesInput" accept=".txt,text/plain" style="display:none">
+        </div>
+        <textarea id="rulesBox" rows="10" cols="50" placeholder="e.g. COLES =&gt; GROCERIES"></textarea>
+      </div>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2>4) Transactions <span id="activeFilter" class="muted"></span></h2>
+
+    <div class="btn-row app-controls">
+      <button id="txnsToggleBtn" class="secondary" onclick="toggleTransactions()">Show transactions</button>
+    </div>
+
+    <div id="transactionsBody">
+      <div class="btn-row app-controls">
+        <button id="clearFilterBtn" class="secondary" style="display:none">Show all</button>
+      </div>
+
+      <table id="transactionsTable" class="zebra"></table>
+      <div id="pager" class="pager"></div>
+    </div>
+
+    <p class="tip"><small>Tip: click a <b>category</b> above to filter, or click “+” to add a rule for that merchant.</small></p>
+  </section>
+</main>
+
+  <footer class="app-footer">Made with ♥ for bright, jolly spreadsheets</footer>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+  <script src="script.js"></script>
+  <script src="catpicker-modal.js"></script>
+
+  <!-- Category navigation full-page -->
+  <div id="categoryPage" class="page page-hidden" aria-hidden="true">
+    <div class="page-header">
+      <button id="catBackBtn" class="nav-back" aria-label="Back">←</button>
+      <h2 class="page-title">Pick a category</h2>
+    </div>
+    <div class="page-body">
+      <input id="catSearch" class="cat-search" type="text" placeholder="Search categories…" />
+      <div id="catList" class="cat-list" role="listbox" aria-label="Categories"></div>
+    </div>
+  </div>
+
+
+<script>
+/* === SpendLite CSV loader failsafe === */
+(function(){
+  const SPLIT = /,(?=(?:[^"]*"[^"]*")*[^"]*$)/;
+  const DATE  = /^\s*\d{1,2}\/\d{1,2}\/\d{4}\s*$/;
+  let lastStamp = null;
+  function toNumber(x){const s=String(x??"").replace(/\$/g,"").replace(/,/g,"").replace(/\s+/g,"").replace(/\u2212/g,"-");const n=Number(s);return isFinite(n)?n:0;}
+  function parseCsv(text){text=String(text||"").replace(/^\uFEFF/,"");const lines=text.replace(/\r\n/g,"\n").replace(/\r/g,"\n").split("\n");const rows=[];for(let line of lines){if(!line.trim())continue;const cols=line.split(SPLIT).map(s=>{s=s.trim();if(s.startsWith('"')&&s.endsWith('"'))s=s.slice(1,-1);return s;});rows.push(cols);}return rows;}
+  async function readText(file){if(file&&typeof file.text==='function'){try{return await file.text();}catch{}}return await new Promise((res,rej)=>{const fr=new FileReader();fr.onerror=()=>rej(fr.error);fr.onload=()=>res(String(fr.result||''));fr.readAsText(file);});}
+  function importQudos10(rows){const out=[];for(const r of rows){if(!r||r.length<10)continue;const eff=r[2]||'';if(!DATE.test(eff))continue;const debit=toNumber(r[5]);const credit=toNumber(r[6]);const amt=debit!==0?debit:(credit!==0?-credit:0);out.push({date:eff,amount:amt,desc:(r[9]||'').trim(),category:'',raw:r});}return out;}
+  async function handleCsvFile(evt){try{const file=evt.target.files&&evt.target.files[0];if(!file)return;const stamp=file.name+':'+file.size+':'+file.lastModified;if(lastStamp===stamp)evt.target.value='';lastStamp=stamp;const text=await readText(file);const rows=parseCsv(text);const txns=importQudos10(rows);window.MONTH_FILTER='';window.CURRENT_PAGE=1;window.CURRENT_TXNS=txns;try{renderMonthTotals();}catch(e){}try{renderTransactionsTable();}catch(e){}let s=document.getElementById('loadStatus');if(!s){s=d...
+  window.__sl_handleCsvFile = handleCsvFile;
+  document.addEventListener('DOMContentLoaded',()=>{const inp=document.getElementById('csvFile');if(inp&&!inp.__wired){inp.addEventListener('change',handleCsvFile);inp.__wired=true;}});
+})();
+</script>
+
+
+<script>
+// === On-screen error banner (and CSV error wrapper) ===
+(function(){
+  function showBanner(msg){
+    var b = document.getElementById('jsErrorBanner');
+    if (!b){
+      b = document.createElement('div');
+      b.id = 'jsErrorBanner';
+      b.style.cssText = 'position:fixed;left:0;right:0;bottom:0;background:#ffefef;color:#900;padding:8px 12px;font:14px/1.3 system-ui;z-index:99999;border-top:2px solid #cc6677';
+      document.body.appendChild(b);
+    }
+    b.textContent = String(msg || 'Error');
+    // auto-hide after 6s
+    clearTimeout(b.__hideTimer);
+    b.__hideTimer = setTimeout(function(){ if (b && b.parentNode) b.parentNode.removeChild(b); }, 6000);
+  }
+
+  window.addEventListener('error', function(e){
+    var m = e && (e.message || (e.error && e.error.message) || e.filename) || 'Unknown JS error';
+    showBanner('JS error: ' + m);
+  });
+  window.addEventListener('unhandledrejection', function(e){
+    var m = e && (e.reason && (e.reason.message || String(e.reason))) || 'Unhandled promise rejection';
+    showBanner(m);
+  });
+
+  // If the failsafe CSV handler is present, wrap it to show banner on failure.
+  var wrap = function(){
+    var prev = window.__sl_handleCsvFile;
+    if (!prev || prev.__wrapped) return;
+    window.__sl_handleCsvFile = async function(evt){
+      try { return await prev(evt); }
+      catch (err) { showBanner('CSV load failed: ' + (err && (err.message || String(err)))); throw err; }
+    };
+    window.__sl_handleCsvFile.__wrapped = true;
+  };
+
+  if (document.readyState === 'loading'){
+    document.addEventListener('DOMContentLoaded', wrap);
+  } else {
+    wrap();
+  }
+})();
+</script>
+
+</body>
+</html>
